@@ -36,6 +36,10 @@ static void FocusNode(const TArray<FString>& Args)
 							UE_LOG(LogTemp, Display, TEXT("OpenRider focused %s %s"), *WeakBP->GetPathName(), *WeakNode->NodeGuid.ToString());
 						}
 					}
+					if (FParse::Param(FCommandLine::Get(), TEXT("OpenRiderVerifyFocus")))
+					{
+						FPlatformMisc::RequestExit(false);
+					}
 					return false;
 				}), 1.0f);
 			return;

@@ -10,3 +10,4 @@ fixture/Plugins/*/Intermediate/
 __pycache__/
 .DS_Store
 fixture/Config/DefaultEngine.ini
+fixture/Config/DefaultInput.ini

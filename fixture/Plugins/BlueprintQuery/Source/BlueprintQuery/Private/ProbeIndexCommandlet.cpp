@@ -5,6 +5,7 @@
 #include "EdGraphSchema_K2.h"
 #include "Engine/Blueprint.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_Event.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/Crc.h"
@@ -26,8 +27,8 @@ bool CreateFixture(const TCHAR* Label, UClass* Parent, UClass* Target, bool bTyp
 	// An explicit fixture run only creates new packages.
 	if (FPackageName::DoesPackageExist(Path))
 	{
-		UE_LOG(LogTemp, Error, TEXT("Fixture already exists: %s"), *Path);
-		return false;
+		UE_LOG(LogTemp, Display, TEXT("Keeping existing fixture: %s"), *Path);
+		return true;
 	}
 	UPackage* Package = CreatePackage(*Path);
 	UBlueprint* BP = FKismetEditorUtilities::CreateBlueprint(Parent, Package, *Name, BPTYPE_Normal,
@@ -58,6 +59,17 @@ bool CreateFixture(const TCHAR* Label, UClass* Parent, UClass* Target, bool bTyp
 		UK2Node_CallFunction* Node = Creator.CreateNode();
 		Node->SetFromFunction(Function);
 		Creator.Finalize();
+		const FName EventName = TEXT("ReceiveBeginPlay");
+		UK2Node_Event* Event = FBlueprintEditorUtils::FindOverrideForFunction(BP, AActor::StaticClass(), EventName);
+		if (!Event)
+		{
+			int32 Y = 0;
+			Event = FKismetEditorUtilities::AddDefaultEventNode(BP, Graph, EventName, AActor::StaticClass(), Y);
+		}
+		if (!Event || !Graph->GetSchema()->TryCreateConnection(Event->FindPin(UEdGraphSchema_K2::PN_Then),
+			Node->FindPin(UEdGraphSchema_K2::PN_Execute))) return false;
+		Node->NodePosX = Event->NodePosX + 320;
+		Node->NodePosY = Event->NodePosY;
 		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
 	}
 	FKismetEditorUtilities::CompileBlueprint(BP);

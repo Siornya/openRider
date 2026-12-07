@@ -31,7 +31,7 @@ def run(name, command):
 		raise SystemExit(f"{name} failed ({result.returncode}); inspect {log}")
 
 boost = engine / "Source/ThirdParty/Boost/Deploy/boost-1.88.0/include"
-run("configure", ["cmake", "-S", root, "-B", root / "build", "-DBOOST_HEADERS=" + str(boost)])
+run("configure", ["cmake", "-S", root, "-B", root / "build", "-DCMAKE_BUILD_TYPE=Release", "-DBOOST_HEADERS=" + str(boost)])
 run("core-build", ["cmake", "--build", root / "build", "--config", "Release", "--parallel", "4"])
 target = [ubt, "ProbeEditor", host, "Development", project]
 run("ubt", [*target, "-WaitMutex", "-NoHotReloadFromIDE"])

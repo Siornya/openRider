@@ -78,3 +78,5 @@ with tempfile.TemporaryDirectory(dir=cache) as scratch:
 	(directory / "inputs.json").write_text(json.dumps(inputs))
 	run("refs", header, 12, 10, db=directory, expected_error="stale compilation database")
 	check(True, "changed compile commands are rejected")
+subprocess.run([str(cli.with_name("check_clangd" + cli.suffix)), str(args.clangd),
+	str(cache / "db"), str(project)], check=True, timeout=90)

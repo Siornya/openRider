@@ -1,0 +1,12 @@
+/build/
+/.cache/
+fixture/Binaries/
+fixture/Content/ProbeFixtures/
+fixture/DerivedDataCache/
+fixture/Intermediate/
+fixture/Saved/
+fixture/Plugins/*/Binaries/
+fixture/Plugins/*/Intermediate/
+__pycache__/
+.DS_Store
+fixture/Config/DefaultEngine.ini

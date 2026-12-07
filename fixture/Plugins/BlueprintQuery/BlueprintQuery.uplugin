@@ -1,0 +1,13 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Blueprint Query",
+	"Modules": [
+		{
+			"Name": "BlueprintQuery",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	]
+}

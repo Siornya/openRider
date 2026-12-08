@@ -106,6 +106,7 @@ js::object reflectedLocation(ClangClient &clang, const js::object &owner, const 
 	}
 	if (matches.size() != 1)
 		throw std::runtime_error("unresolved or overloaded reflected member");
+	clang.checkDiagnostics();
 	return {{"uri", fileUri(header)}, {"range", matches.front()}};
 }
 
@@ -120,76 +121,161 @@ js::object declarationForNode(ClangClient &clang, const js::object &index, const
 	throw std::runtime_error("no C++ declaration for blueprint node");
 }
 
+void openUnits(ClangClient &clang, const fs::path &db, const fs::path &project)
+{
+	std::set<fs::path> units;
+	const auto rows = js::parse(readFile(db / "compile_commands.json")).as_array();
+	for (const auto &row : rows)
+	{
+		auto path = fs::canonical(fs::u8path(text(row.as_object(), "directory")) /
+								  fs::u8path(text(row.as_object(), "file")));
+		units.insert(path);
+	}
+	for (const auto &entry : fs::recursive_directory_iterator(project.parent_path() / "Source"))
+	{
+		if (entry.path().extension() == ".cpp" && !units.count(fs::canonical(entry.path())))
+			throw std::runtime_error("stale compilation database: missing source " + entry.path().string());
+	}
+	for (const auto &unit : units)
+		clang.open(unit);
+}
+
+js::object references(ClangClient &clang, const js::object &index, const fs::path &file, int line, int column)
+{
+	clang.open(file);
+	const auto query = position(file, line, column);
+	auto symbols = clang.request("textDocument/symbolInfo", query).as_array();
+	if (symbols.size() != 1)
+		throw std::runtime_error("cursor must resolve to one C++ symbol");
+	auto symbol = symbols.front().as_object();
+	auto owner = findOwner(index, symbol);
+	auto declaration = reflectedLocation(clang, owner, symbol.at("name"));
+	if (declaration != symbol.at("declarationRange"))
+		throw std::runtime_error("source declaration differs from reflected member");
+	js::array calls;
+	for (const auto &item : index.at("calls").as_array())
+	{
+		const auto &call = item.as_object();
+		if (call.at("owner") == owner.at("owner") && call.at("member") == symbol.at("name"))
+			calls.push_back(call);
+	}
+	auto params = query;
+	params["context"] = js::object{{"includeDeclaration", false}};
+	auto refs = clang.request("textDocument/references", std::move(params));
+	clang.checkDiagnostics();
+	return {
+		{"symbol", symbol}, {"owner", owner.at("owner")}, {"cppReferences", refs}, {"blueprintCalls", calls}};
+}
+
+js::value declaration(ClangClient &clang, const js::object &index, const js::object &key)
+{
+	for (const auto &entry : index.at("calls").as_array())
+	{
+		const auto &call = entry.as_object();
+		if (call.at("asset") == key.at("asset") && call.at("graph") == key.at("graph") &&
+			call.at("node") == key.at("node"))
+			return declarationForNode(clang, index, call);
+	}
+	throw std::runtime_error("unknown blueprint node");
+}
+
+void reply(const js::object &message) { std::cout << js::serialize(message) << std::endl; }
+
+void serve(ClangClient &clang, const fs::path &project, const fs::path &db, const fs::path &indexPath,
+		   js::object &index)
+{
+	reply({{"event", "ready"}, {"clangdPid", clang.pid()}});
+	std::string line;
+	while (std::getline(std::cin, line))
+	{
+		js::value id;
+		try
+		{
+			const auto message = js::parse(line).as_object();
+			id = message.at("id");
+			const auto method = text(message, "method");
+			if (method == "close")
+			{
+				reply({{"id", id}, {"result", true}});
+				return;
+			}
+			js::value result;
+			if (method == "status")
+				result = js::object{{"clangdPid", clang.pid()}};
+			else if (method == "reloadIndex")
+			{
+				auto next = js::parse(readFile(indexPath)).as_object();
+				validateInputs(db, project, next);
+				index = std::move(next);
+				result = true;
+			}
+			else if (method == "declaration")
+			{
+				validateInputs(db, project, index);
+				result = declaration(clang, index, message);
+			}
+			else if (method == "change" || method == "refs" || method == "completion" || method == "definition")
+			{
+				const auto file = fs::canonical(project.parent_path() / fs::u8path(text(message, "file")));
+				clang.open(file);
+				if (method == "change")
+				{
+					clang.change(file, message.at("version").to_number<int>(), text(message, "text"));
+					result = true;
+				}
+				else
+				{
+					const auto row = message.at("line").to_number<int>();
+					const auto column = message.at("column").to_number<int>();
+					if (method == "refs")
+					{
+						validateInputs(db, project, index);
+						result = references(clang, index, file, row, column);
+					}
+					else
+						result = clang.request("textDocument/" + method, position(file, row, column));
+				}
+			}
+			else
+				throw std::runtime_error("unknown session method: " + method);
+			reply({{"id", id}, {"result", std::move(result)}});
+		}
+		catch (const std::exception &error)
+		{
+			reply({{"id", id}, {"error", error.what()}});
+		}
+	}
+}
+
 int main(int argc, char **argv)
 {
 	try
 	{
-		if (argc != 9 || (std::string_view(argv[1]) != "refs" && std::string_view(argv[1]) != "declaration"))
+		const std::string mode = argc > 1 ? argv[1] : "";
+		if (!((argc == 6 && mode == "session") || (argc == 9 && (mode == "refs" || mode == "declaration"))))
 			throw std::runtime_error(
-				"usage: openrider refs PROJECT DB_DIR INDEX CLANGD FILE LINE COLUMN (one-based UTF-16)\n"
+				"usage: openrider session PROJECT DB_DIR INDEX CLANGD\n"
+				"       openrider refs PROJECT DB_DIR INDEX CLANGD FILE LINE COLUMN\n"
 				"       openrider declaration PROJECT DB_DIR INDEX CLANGD ASSET GRAPH NODE");
 		const auto project = fs::canonical(argv[2]);
 		const auto db = fs::canonical(argv[3]);
 		auto index = js::parse(readFile(argv[4])).as_object();
 		validateInputs(db, project, index);
 		ClangClient clang(fs::canonical(argv[5]), db, project.parent_path());
-		if (std::string_view(argv[1]) == "declaration")
+		if (mode != "declaration")
+			openUnits(clang, db, project);
+		if (mode == "session")
+			serve(clang, project, db, argv[4], index);
+		else
 		{
-			for (const auto &entry : index.at("calls").as_array())
-			{
-				const auto &call = entry.as_object();
-				if (call.at("asset") == argv[6] && call.at("graph") == argv[7] && call.at("node") == argv[8])
-				{
-					auto location = declarationForNode(clang, index, call);
-					clang.finish();
-					std::cout << js::serialize(location) << '\n';
-					return 0;
-				}
-			}
-			throw std::runtime_error("unknown blueprint node");
+			const auto result =
+				mode == "refs"
+					? js::value(references(clang, index, fs::canonical(argv[6]), coordinate(argv[7]),
+										   coordinate(argv[8])))
+					: declaration(clang, index, {{"asset", argv[6]}, {"graph", argv[7]}, {"node", argv[8]}});
+			std::cout << js::serialize(result) << '\n';
 		}
-		const auto file = fs::canonical(argv[6]);
-		std::set<fs::path> units;
-		const auto rows = js::parse(readFile(db / "compile_commands.json")).as_array();
-		for (const auto &row : rows)
-		{
-			auto path = fs::canonical(fs::u8path(text(row.as_object(), "directory")) /
-									  fs::u8path(text(row.as_object(), "file")));
-			units.insert(path);
-		}
-		for (const auto &entry : fs::recursive_directory_iterator(project.parent_path() / "Source"))
-		{
-			if (entry.path().extension() == ".cpp" && !units.count(fs::canonical(entry.path())))
-				throw std::runtime_error("stale compilation database: missing source " + entry.path().string());
-		}
-		for (const auto &unit : units)
-			clang.open(unit);
-		clang.open(file);
-		const auto query = position(file, coordinate(argv[7]), coordinate(argv[8]));
-		auto symbols = clang.request("textDocument/symbolInfo", query).as_array();
-		if (symbols.size() != 1)
-			throw std::runtime_error("cursor must resolve to one C++ symbol");
-		auto symbol = symbols.front().as_object();
-		auto owner = findOwner(index, symbol);
-		auto declaration = reflectedLocation(clang, owner, symbol.at("name"));
-		if (declaration != symbol.at("declarationRange"))
-			throw std::runtime_error("source declaration differs from reflected member");
-		js::array calls;
-		for (const auto &item : index.at("calls").as_array())
-		{
-			const auto &call = item.as_object();
-			if (call.at("owner") == owner.at("owner") && call.at("member") == symbol.at("name"))
-				calls.push_back(call);
-		}
-		auto params = query;
-		params["context"] = js::object{{"includeDeclaration", false}};
-		auto refs = clang.request("textDocument/references", std::move(params));
 		clang.finish();
-		std::cout << js::serialize(js::object{{"symbol", symbol},
-											  {"owner", owner.at("owner")},
-											  {"cppReferences", refs},
-											  {"blueprintCalls", calls}})
-				  << '\n';
 		return 0;
 	}
 	catch (const std::exception &error)

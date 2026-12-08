@@ -59,6 +59,7 @@ ClangClient::ClangClient(const fs::path &executable, const fs::path &database, c
 				   js::object{{"documentSymbol", js::object{{"hierarchicalDocumentSymbolSupport", true}}}}}}}});
 	send({{"method", "initialized"}, {"params", js::object{}}});
 }
+unsigned long ClangClient::pid() const { return process->child.id(); }
 void ClangClient::finish()
 {
 	request("shutdown", {});
@@ -94,15 +95,20 @@ js::value ClangClient::request(std::string_view method, js::object params)
 		if (!stream.read(body.data(), length))
 			throw std::runtime_error("clangd closed stdout");
 		auto response = js::parse(body).as_object();
-		if (auto* methodName = response.if_contains("method"); methodName && *methodName == "textDocument/publishDiagnostics")
+		if (auto *methodName = response.if_contains("method");
+			methodName && *methodName == "textDocument/publishDiagnostics")
 		{
-			const auto& report = response.at("params").as_object();
-			for (const auto& value : report.at("diagnostics").as_array())
+			const auto &report = response.at("params").as_object();
+			const std::string uri(report.at("uri").as_string());
+			diagnostics.erase(uri);
+			for (const auto &value : report.at("diagnostics").as_array())
 			{
-				const auto& diagnostic = value.as_object();
-				if (const auto* severity = diagnostic.if_contains("severity"); severity && *severity == 1)
-					throw std::runtime_error("clangd parse error in " + std::string(report.at("uri").as_string()) +
-						": " + std::string(diagnostic.at("message").as_string()));
+				const auto &diagnostic = value.as_object();
+				if (const auto *severity = diagnostic.if_contains("severity"); severity && *severity == 1)
+				{
+					diagnostics[uri] = std::string(diagnostic.at("message").as_string());
+					break;
+				}
 			}
 		}
 		if (response.contains("method") || !response.contains("id") || response.at("id") != id)
@@ -112,23 +118,35 @@ js::value ClangClient::request(std::string_view method, js::object params)
 		return response.at("result");
 	}
 }
+void ClangClient::checkDiagnostics() const
+{
+	if (!diagnostics.empty())
+		throw std::runtime_error("clangd parse error in " + diagnostics.begin()->first + ": " +
+								 diagnostics.begin()->second);
+}
 void ClangClient::open(const fs::path &path)
 {
 	auto uri = fileUri(path);
-	if (!opened.insert(uri).second)
+	if (versions.count(uri))
 		return;
 	send({{"method", "textDocument/didOpen"},
 		  {"params",
 		   js::object{
 			   {"textDocument",
 				js::object{{"uri", uri}, {"version", 1}, {"languageId", "cpp"}, {"text", readFile(path)}}}}}});
+	versions.emplace(uri, 1);
 	// Wait until this translation unit is parsed before querying its dynamic index.
 	request("textDocument/documentSymbol", {{"textDocument", js::object{{"uri", uri}}}});
 }
 
 void ClangClient::change(const fs::path &path, int version, std::string contents)
 {
+	const auto uri = fileUri(path);
+	auto &current = versions.at(uri);
+	if (version <= current)
+		throw std::runtime_error("document version must increase");
 	send({{"method", "textDocument/didChange"},
-		  {"params", js::object{{"textDocument", js::object{{"uri", fileUri(path)}, {"version", version}}},
+		  {"params", js::object{{"textDocument", js::object{{"uri", uri}, {"version", version}}},
 								{"contentChanges", js::array{js::object{{"text", std::move(contents)}}}}}}});
+	current = version;
 }

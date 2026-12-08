@@ -24,12 +24,12 @@ OpenRider focused /Game/ProbeFixtures/BP_B.BP_B 77BF5E83434A2C093CD9A38118E88B94
 
 | 部分 | 本轮实现及原因 |
 | --- | --- |
-| 核心与工具链 | 独立 C++17 CLI 由 CMake 构建，使用本机安装的 Boost.JSON 与 Boost.Process。Python 只编排复现和验证。后续 Tauri 可以启动同一个可执行文件。当前按次启动模式适合验证数据接口。 |
+| 核心与工具链 | 独立 C++17 CLI 由 CMake 构建，使用本机安装的 Boost.JSON 与 Boost.Process。Python 只编排复现和验证。后续 Tauri 可以启动同一个可执行文件。工作台按工程保持一条标准输入输出连接。单次 CLI 用于独立复现。 |
 | C++ 语义 | 用 UBT 为真实 Editor 目标导出编译数据库，在独立目录筛出游戏 Source 的编译单元并保留响应文件。核心直接启动原版 clangd，用 LSP 读引用和文档符号，用 clangd 扩展 `textDocument/symbolInfo` 取得光标处成员和声明位置。当前后端替换成本包括这一扩展。 |
 | 蓝图数据 | Editor 模块从资产注册表枚举 `/Game` 中的 Blueprint 类资产，加载图并遍历 `UK2Node_CallFunction`，读取目标 `UFunction` 的反射所有者与成员名。运行时游戏模块只包含样例 Actor。 |
 | 身份匹配 | 由引擎导出 C++ 类名、反射路径、声明头文件和成员。核心对照 clangd 的类名、声明文件和成员名，并校验头文件符号树中唯一的成员位置。无法唯一定位时返回错误。 |
 | 导航 | 采用资产对象路径、图 GUID 和节点 GUID 定位。正向可以启动专用编辑器，或在已打开的工程中执行控制台命令。反向入口目前是 CLI，返回 C++ 文件 URI 及声明范围。 |
-| 查询有效性 | 对保存的 `.uasset` 做 CRC32 清单比对，发现新增、移除或内容改变后要求重扫。检查项目、编译数据库、已记录的构建规则和响应文件指纹。读取失败、陌生节点及解析错误通过非零退出码报告。CRC 用于发现变更。 |
+| 查询有效性 | 对保存的 `.uasset` 做 CRC32 清单比对，发现新增、移除或内容改变后要求重扫。检查项目、编译数据库、已记录的构建规则和响应文件指纹。会话通过请求 ID 返回查询错误。单次调用通过退出码报告失败。CRC 用于发现变更。 |
 
 实现入口包括 [C++ 查询与合并](../core/main.cpp)、[clangd 客户端](../core/clang_client.cpp)、[蓝图导出](../fixture/Plugins/BlueprintQuery/Source/BlueprintQuery/Private/ProbeIndexCommandlet.cpp)、[节点聚焦](../fixture/Plugins/BlueprintQuery/Source/BlueprintQuery/Private/BlueprintQuery.cpp) 和[端到端断言](../scripts/verify.py)。
 
@@ -47,7 +47,7 @@ Mac 为 arm64，macOS 27.2.1，UE 5.8.2，Xcode 27.2，Apple clangd 21.0.0。Win
 | LLDB 命中游戏函数断点 | 实机尝试未通过 | 未运行 |
 | C# 编辑、Rider 工作台还原、VS Code 同功能内存比较 | 未运行 | 未运行 |
 
-`scripts/verify.py` 共输出 18 项通过记录。另从已提交文件导出干净副本，在含空格的目录中从零编译核心和插件、重新生成四个资产，再次通过全部 18 项检查，记录见 `.cache/fresh-verify.log`。资产与编译数据库失效用例分别临时新增测试文件和更改测试用数据库副本。成员与节点结果来自独立 UE 进程重读磁盘资产。节点聚焦使用两次单独的图形会话。本地证据在 `.cache/verify.log`、`.cache/focus-final-a.log`、`.cache/focus-final-b.log`、`.cache/ubt.log` 和 `.cache/index.log`。导出报告零错误，两条警告来自本机 Zen 缓存锁的清理。
+首轮基线的 `scripts/verify.py` 共输出 18 项通过记录。另从已提交文件导出干净副本，在含空格的目录中从零编译核心和插件、重新生成四个资产，再次通过全部 18 项检查，记录见 `.cache/fresh-verify.log`。资产与编译数据库失效用例分别临时新增测试文件和更改测试用数据库副本。成员与节点结果来自独立 UE 进程重读磁盘资产。节点聚焦使用两次单独的图形会话。本地证据在 `.cache/verify.log`、`.cache/focus-final-a.log`、`.cache/focus-final-b.log`、`.cache/ubt.log` 和 `.cache/index.log`。导出报告零错误，两条警告来自本机 Zen 缓存锁的清理。
 
 LLDB 设置了 `AProbeTarget::ApplyEffect` 的待解析断点，在启动命令处停滞约两分钟，子进程处于停止状态，当时系统报告 Developer Mode 关闭。测试进程已结束，日志为 `.cache/debugger.log`。断点命中仍待验证。
 
@@ -61,12 +61,16 @@ LLDB 设置了 `AProbeTarget::ApplyEffect` 的待解析断点，在启动命令�
 | 2 | 3.37 秒 | 481.6 MiB |
 | 3 | 3.33 秒 | 501.2 MiB |
 
-此组测量只运行 CLI 与 clangd。桌面外壳、真实大工程、冷缓存、常驻语言服务和同功能 VS Code 对照尚待测量。成品的低内存目标仍待验证。复测工具为 [macOS 采样脚本](../scripts/profile_macos.py)。
+此组测量只运行 CLI 与 clangd。桌面外壳、真实大工程、冷缓存、常驻内存和同功能 VS Code 对照尚待测量。成品的低内存目标仍待验证。复测工具为 [macOS 采样脚本](../scripts/profile_macos.py)。
+
+### 常驻会话复测
+
+同一个 macOS 样例工程上，核心只启动一个 clangd。一次实测中，从启动到就绪为 2.65 秒，首次查引用后的三次查询分别为 1.7、1.6 和 1.5 毫秒。测试在未保存的 C++ 缓冲区中移除唯一调用，17.7 毫秒后查到零处源码引用，蓝图结果仍为 A、B。恢复调用后结果与初始结果一致。期间执行了补全、定义跳转、蓝图反查和索引重载，clangd 进程号保持一致，关闭后确认进程已退出。数据只覆盖该样例和本机文件缓存条件。[常驻会话复测脚本](../scripts/verify_session.py)
 
 ## 下一轮需要讨论的地方
 
 1. **“引用”是否区分调用种类。** 当前 C++ 栏采用 clangd 的引用结果，蓝图栏只收集已保存的直接函数调用节点。若产品要提供“只看 C++ 调用”，需要能区分取地址、普通调用等用法的分析和用例。
-2. **首版实时性与覆盖范围。** 当前按次读取整个资产清单、启动 clangd、加载小工程编译单元。建议先决定是否要支持未保存蓝图、地图中的 Level Blueprint、插件挂载点及多个 Editor 会话。这会影响常驻核心、增量索引和编辑器连接方式。反射头或引擎配置改变后当前应重新构建并导出，现有失效检测只覆盖已记录的输入。
+2. **首版实时性与覆盖范围。** 工程会话启动时加载游戏编译单元，查询蓝图引用时仍逐项校验磁盘资产。建议先决定是否要支持未保存蓝图、地图中的 Level Blueprint、插件挂载点及多个 Editor 会话。这会影响常驻核心、增量索引和编辑器连接方式。反射头或引擎配置改变后当前应重新构建并导出，现有失效检测只覆盖已记录的输入。
 3. **前端复用。** 已有 C++ 入口可以供 Tauri 调用。Vue 是当前偏好。OpenIDEA 采用 React，组件移植、按官方 UI 对照重做，以及两者混合的成本仍需用一个具体面板验证。可以先以同一组 A/B 结果验收焦点恢复和键盘操作。
 4. **双平台、C# 与发行。** Windows 需要按 README 实机验证 MSVC 参数与 clangd 配合、路径编码和编辑器聚焦。独立 C# 服务的选型、随包分发许可、IDE 自身许可证仍待确定。Swift 原生界面属于后续选择。
-5. **下一步优先级。** 建议继续。先在 Windows 复测相同正反例，再把这条已验证的查询接进一个工作台面板；是否优先做常驻查询取决于可接受的交互延迟。对完整 Rider 工作流、ReSharper C++ 重构能力及生产项目的覆盖，后续分别验收。
+5. **下一步优先级。** 建议继续。先在 Windows 复测相同正反例，再把常驻工程会话接进工作台面板。对完整 Rider 工作流、ReSharper C++ 重构能力及生产项目的覆盖，后续分别验收。

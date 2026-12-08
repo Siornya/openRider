@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -80,3 +81,4 @@ with tempfile.TemporaryDirectory(dir=cache) as scratch:
 	check(True, "changed compile commands are rejected")
 subprocess.run([str(cli.with_name("check_clangd" + cli.suffix)), str(args.clangd),
 	str(cache / "db"), str(project)], check=True, timeout=90)
+subprocess.run([sys.executable, str(root / "scripts/verify_session.py"), str(args.clangd)], check=True, timeout=120)

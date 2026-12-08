@@ -16,7 +16,28 @@ python3 scripts/verify.py /usr/bin/clangd
 
 准备脚本使用仓库内的 `fixture/Probe.uproject`，编译 Editor 目标，导出编译数据库，生成四个真实蓝图资产，再启动另一个 UE 进程读取已保存的数据。已有样例会保留。构建产物和本机绝对路径索引位于忽略目录。每个步骤的日志位于 `.cache/`。
 
-### 查一个函数并打开蓝图节点
+### 在同一工程会话中编辑和查询
+
+交互入口是 `openrider session`。桌面宿主打开工程时启动一次核心，保留它的标准输入和输出。核心启动一个 clangd 并载入工程编译单元，输出 `ready` 后接受请求。下面三条请求在同一个进程中完成查引用、成员补全和进程状态查询。
+
+```sh
+build/openrider session fixture/Probe.uproject .cache/db .cache/blueprints.json /usr/bin/clangd <<'EOF'
+{"id":1,"method":"refs","file":"Source/Probe/ProbeActors.h","line":12,"column":10}
+{"id":2,"method":"completion","file":"Source/Probe/ProbeActors.cpp","line":8,"column":9}
+{"id":3,"method":"status"}
+{"id":4,"method":"close"}
+EOF
+```
+
+每行是一条 JSON 消息。响应携带相同的 `id` 及 `result` 或 `error`。`file` 接受绝对路径或相对工程目录的路径。输入行和 UTF-16 列均从 1 开始。切换文件后继续使用同一连接。
+
+- `definition` 与 `refs` 使用相同的光标参数。蓝图反查用 `declaration`，传入结果中的 `asset`、`graph` 和 `node`。
+- `change` 接收 `file`、完整缓冲区 `text` 和逐文件递增的整数 `version`（初始版本 1）。后续查询直接使用未保存的内容。宿主也应转发外部源码改动。
+- 重新导出蓝图索引后发送 `reloadIndex`。关闭工程时发送 `close` 或关闭标准输入，核心随后退出并回收 clangd。
+
+独立复测常驻行为可运行 `python3 scripts/verify_session.py /usr/bin/clangd`。脚本检查连续操作前后的进程号、修改后的引用结果和关闭行为，并分别报告首次就绪与后续查询耗时。
+
+### 单次 CLI 查询及蓝图节点聚焦
 
 ```sh
 build/openrider refs fixture/Probe.uproject .cache/db .cache/blueprints.json \

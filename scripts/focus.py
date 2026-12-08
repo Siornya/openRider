@@ -13,7 +13,10 @@ parser.add_argument("result", type=Path)
 parser.add_argument("row", type=int, help="one-based blueprint result")
 parser.add_argument("--verify", action="store_true", help="close the dedicated session after checking selection")
 args = parser.parse_args()
-calls = json.loads(args.result.read_text())["blueprintCalls"]
+result = json.loads(args.result.read_text())
+if result.get("blueprintError"):
+	parser.error(result["blueprintError"])
+calls = result["blueprintCalls"]
 if not 1 <= args.row <= len(calls):
 	parser.error("row outside blueprintCalls")
 call = calls[args.row - 1]

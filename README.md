@@ -33,6 +33,8 @@ EOF
 
 每行是一条 JSON 消息。响应携带相同的 `id` 及 `result` 或 `error`。`file` 接受绝对路径或相对工程目录的路径。输入行和 UTF-16 列均从 1 开始。切换文件后继续使用同一连接。
 
+- `refs` 直接查询 C++ 引用，支持普通函数和成员。编译数据库有效即可启动会话，蓝图索引路径可指向尚未生成的文件。
+- `cppReferences` 给出源码位置。`blueprintStatus` 为 `ready` 时，`blueprintCalls` 是该反射函数的已保存蓝图直接调用；`notApplicable` 表示有效索引中没有匹配的反射函数。`notScanned`、`stale`、`unavailable` 分别表示缺索引、资产已变化或蓝图数据无法使用，此时保留源码结果并通过 `blueprintError` 说明原因。
 - `definition` 与 `refs` 使用相同的光标参数。蓝图反查用 `declaration`，传入结果中的 `asset`、`graph` 和 `node`。
 - `change` 接收 `file`、完整缓冲区 `text` 和逐文件递增的整数 `version`（初始版本 1）。后续查询直接使用未保存的内容。宿主也应转发外部源码改动。
 - 重新导出蓝图索引后发送 `reloadIndex`。关闭工程时发送 `close` 或关闭标准输入，核心随后退出并回收 clangd。

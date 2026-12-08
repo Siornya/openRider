@@ -2,8 +2,10 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from probe_locations import marked_member
@@ -16,9 +18,11 @@ cli = root / ("build/Release/openrider.exe" if os.name == "nt" else "build/openr
 parser = argparse.ArgumentParser()
 parser.add_argument("clangd", type=Path)
 args = parser.parse_args()
-command = [cli, "session", project, cache / "db", cache / "blueprints.json", args.clangd]
 start = perf_counter()
-with subprocess.Popen(command, text=True, encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE) as core:
+with TemporaryDirectory() as scratch, subprocess.Popen(
+	[cli, "session", project, cache / "db", Path(scratch) / "blueprints.json", args.clangd],
+	text=True, encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+) as core:
 	try:
 		ready = json.loads(core.stdout.readline())
 		startup = perf_counter() - start
@@ -41,6 +45,28 @@ with subprocess.Popen(command, text=True, encoding="utf-8", stdin=subprocess.PIP
 
 		declaration = marked_member(cpp.with_suffix(".h"), "target-declaration")
 		call_site = marked_member(cpp, "target-call")
+		partial = request("refs", **declaration.cursor)
+		assert partial["cppReferences"] == [call_site.location] and partial["blueprintStatus"] == "notScanned"
+		shutil.copyfile(cache / "blueprints.json", Path(scratch) / "blueprints.json")
+		request("reloadIndex")
+
+		# Add ordinary C++ symbols only to the editor buffer in this session.
+		module = cpp.with_name("Probe.cpp")
+		source = module.read_text(encoding="utf-8") + """
+struct FResearch { static int Cost /* @cost */() { return 1; } };
+int Study /* @study */() {
+	auto fn = &FResearch::Cost /* @address */;
+	return fn() + FResearch::Cost /* @call */();
+}
+"""
+		request("change", file=str(module), version=2, text=source)
+		cost = request("refs", **marked_member(module, "cost", source).cursor)
+		expected = [marked_member(module, role, source).location for role in ("address", "call")]
+		assert len(cost["cppReferences"]) == len(expected) and all(ref in cost["cppReferences"] for ref in expected)
+		assert cost["owner"] is None and cost["blueprintStatus"] == "notApplicable" and not cost["blueprintCalls"]
+		unused = request("refs", **marked_member(module, "study", source).cursor)
+		assert unused["cppReferences"] == [] and unused["blueprintStatus"] == "notApplicable"
+		print("PASS ordinary C++ calls, address-taking and unused functions")
 		other = marked_member(cpp.with_suffix(".h"), "other-declaration")
 		result = request("refs", **other.cursor)
 		assert result["owner"] == "/Script/Probe.ProbeOther" and not result["cppReferences"]

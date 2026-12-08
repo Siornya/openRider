@@ -38,7 +38,7 @@ query = ("refs", cpp, cursor["line"], cursor["column"])
 result = run(*query)
 assert result["owner"] == "/Script/Probe.ProbeTarget" and result["symbol"]["name"] == "ApplyEffect"
 assert result["symbol"]["declarationRange"] == declaration.location
-assert result["cppReferences"] == [call_site.location]
+assert result["cppReferences"] == [call_site.location] and result["blueprintStatus"] == "ready"
 calls = sorted(result["blueprintCalls"], key=lambda call: call["asset"])
 assert [call["asset"] for call in calls] == [f"/Game/ProbeFixtures/BP_{name}.BP_{name}" for name in ("A", "B")]
 call = calls[0]
@@ -48,11 +48,13 @@ print("PASS CLI finds the source call and blueprints A/B and navigates back to t
 
 with tempfile.TemporaryDirectory(dir=cache) as scratch:
 	directory = Path(scratch)
-	run(*query, snapshot=directory / "absent", expected_error="cannot read")
+
 	with tempfile.NamedTemporaryFile(dir=project.parent / "Content", suffix=".uasset", delete=False) as added:
 		added.write(b"stale-index-test")
 	try:
-		run(*query, expected_error="stale blueprint index")
+		partial = run(*query)
+		assert partial["cppReferences"] == [call_site.location] and partial["blueprintStatus"] == "stale"
+		assert not partial["blueprintCalls"]
 	finally:
 		Path(added.name).unlink()
 	inputs = json.loads((cache / "db/inputs.json").read_text())
@@ -62,5 +64,5 @@ with tempfile.TemporaryDirectory(dir=cache) as scratch:
 	test_db.write_text("[]")
 	(directory / "inputs.json").write_text(json.dumps(inputs))
 	run(*query, db=directory, expected_error="stale compilation database")
-print("PASS missing index, stale assets and stale compilation database are rejected", flush=True)
+print("PASS stale blueprint assets preserve C++ results; stale compilation database is rejected", flush=True)
 subprocess.run([sys.executable, str(root / "scripts/verify_session.py"), str(args.clangd)], check=True, timeout=120)

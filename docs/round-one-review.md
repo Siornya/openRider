@@ -4,14 +4,14 @@
 
 ## 最小演示与判据
 
-在 `ProbeActors.cpp` 第 8 行调用处查询，clangd 返回 `AProbeTarget::ApplyEffect`，声明位于 `ProbeActors.h` 第 12 行。引擎返回的反射所有者是 `/Script/Probe.ProbeTarget`。本次查询只有一处 C++ 引用，蓝图结果恰好为 A 和 B。用另一个类的声明查询则只返回 D。
+在 `ProbeActors.cpp` 第 7 行调用处查询，clangd 返回 `AProbeTarget::ApplyEffect`，声明位于 `ProbeActors.h` 第 11 行。引擎返回的反射所有者是 `/Script/Probe.ProbeTarget`。本次查询只有一处 C++ 引用，蓝图结果恰好为 A 和 B。用另一个类的声明查询则只返回 D。
 
 | 真实资产 | 构造 | 查询目标类时 | 反向查询的实测结果 |
 | --- | --- | --- | --- |
-| BP_A | BeginPlay 连到目标类的调用节点 | 命中一条 | 目标类声明，第 12 行 |
-| BP_B | 另一张蓝图的 BeginPlay 连到同一成员 | 命中一条 | 目标类声明，第 12 行 |
+| BP_A | BeginPlay 连到目标类的调用节点 | 命中一条 | 目标类声明，第 11 行 |
+| BP_B | 另一张蓝图的 BeginPlay 连到同一成员 | 命中一条 | 目标类声明，第 11 行 |
 | BP_C | 只持有目标类类型的属性 | 零条 | 无调用节点 |
-| BP_D | BeginPlay 调用另一类的同名函数 | 零条 | 另一类声明，第 21 行 |
+| BP_D | BeginPlay 调用另一类的同名函数 | 零条 | 另一类声明，第 19 行 |
 
 分别将 A、B 的 CLI 结果交给图形编辑器，插件调用 UE 的节点聚焦 API，并在编辑器处理打开请求后读取当前图表与选中集合。两次均命中返回的节点。以下是本次两个独立会话的观察记录。自动化复测读取当次导出的 GUID。
 

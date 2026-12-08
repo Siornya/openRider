@@ -15,44 +15,35 @@
 #include "SourceCodeNavigation.h"
 #include "UObject/SavePackage.h"
 
-namespace
-{
+namespace {
 using FObject = TSharedPtr<FJsonObject>;
 using FValues = TArray<TSharedPtr<FJsonValue>>;
 
-bool CreateFixture(const TCHAR* Label, UClass* Parent, UClass* Target, bool bTypeOnly)
-{
+bool CreateFixture(const TCHAR* Label, UClass* Parent, UClass* Target, bool bTypeOnly) {
 	const FString Name = FString(TEXT("BP_")) + Label;
 	const FString Path = TEXT("/Game/ProbeFixtures/") + Name;
 	// An explicit fixture run only creates new packages.
-	if (FPackageName::DoesPackageExist(Path))
-	{
+	if (FPackageName::DoesPackageExist(Path)) {
 		UE_LOG(LogTemp, Display, TEXT("Keeping existing fixture: %s"), *Path);
 		return true;
 	}
 	UPackage* Package = CreatePackage(*Path);
-	UBlueprint* BP = FKismetEditorUtilities::CreateBlueprint(Parent, Package, *Name, BPTYPE_Normal,
-		UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
-	if (!BP)
-	{
+	UBlueprint* BP = FKismetEditorUtilities::CreateBlueprint(
+	    Parent, Package, *Name, BPTYPE_Normal, UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
+	if (!BP) {
 		return false;
 	}
-	if (bTypeOnly)
-	{
+	if (bTypeOnly) {
 		FEdGraphPinType Pin;
 		Pin.PinCategory = UEdGraphSchema_K2::PC_Object;
 		Pin.PinSubCategoryObject = Target;
-		if (!FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("TargetOnly"), Pin))
-		{
+		if (!FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("TargetOnly"), Pin)) {
 			return false;
 		}
-	}
-	else
-	{
+	} else {
 		UEdGraph* Graph = FBlueprintEditorUtils::FindEventGraph(BP);
 		UFunction* Function = Parent->FindFunctionByName(TEXT("ApplyEffect"));
-		if (!Graph || !Function)
-		{
+		if (!Graph || !Function) {
 			return false;
 		}
 		FGraphNodeCreator<UK2Node_CallFunction> Creator(*Graph);
@@ -61,20 +52,19 @@ bool CreateFixture(const TCHAR* Label, UClass* Parent, UClass* Target, bool bTyp
 		Creator.Finalize();
 		const FName EventName = TEXT("ReceiveBeginPlay");
 		UK2Node_Event* Event = FBlueprintEditorUtils::FindOverrideForFunction(BP, AActor::StaticClass(), EventName);
-		if (!Event)
-		{
+		if (!Event) {
 			int32 Y = 0;
 			Event = FKismetEditorUtilities::AddDefaultEventNode(BP, Graph, EventName, AActor::StaticClass(), Y);
 		}
 		if (!Event || !Graph->GetSchema()->TryCreateConnection(Event->FindPin(UEdGraphSchema_K2::PN_Then),
-			Node->FindPin(UEdGraphSchema_K2::PN_Execute))) return false;
+		                                                       Node->FindPin(UEdGraphSchema_K2::PN_Execute)))
+			return false;
 		Node->NodePosX = Event->NodePosX + 320;
 		Node->NodePosY = Event->NodePosY;
 		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
 	}
 	FKismetEditorUtilities::CompileBlueprint(BP);
-	if (BP->Status == BS_Error)
-	{
+	if (BP->Status == BS_Error) {
 		return false;
 	}
 	const FString File = FPackageName::LongPackageNameToFilename(Path, FPackageName::GetAssetPackageExtension());
@@ -84,8 +74,7 @@ bool CreateFixture(const TCHAR* Label, UClass* Parent, UClass* Target, bool bTyp
 	return UPackage::SavePackage(Package, BP, *File, Args);
 }
 
-bool ExportIndex(const FString& Output)
-{
+bool ExportIndex(const FString& Output) {
 	IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
 	Registry.ScanPathsSynchronous({TEXT("/Game")}, true);
 	FARFilter Filter;
@@ -96,26 +85,21 @@ bool ExportIndex(const FString& Output)
 	TArray<FAssetData> Assets;
 	Registry.GetAssets(Filter, Assets);
 	FValues Calls;
-	for (const FAssetData& Asset : Assets)
-	{
+	for (const FAssetData& Asset : Assets) {
 		UBlueprint* BP = Cast<UBlueprint>(Asset.GetAsset());
-		if (!BP)
-		{
+		if (!BP) {
 			UE_LOG(LogTemp, Error, TEXT("Could not load %s"), *Asset.GetObjectPathString());
 			return false;
 		}
 		TArray<UEdGraph*> Graphs;
 		BP->GetAllGraphs(Graphs);
-		for (UEdGraph* Graph : Graphs)
-		{
+		for (UEdGraph* Graph : Graphs) {
 			if (!Graph) continue;
-			for (UEdGraphNode* Raw : Graph->Nodes)
-			{
+			for (UEdGraphNode* Raw : Graph->Nodes) {
 				const UK2Node_CallFunction* Node = Cast<UK2Node_CallFunction>(Raw);
 				if (!Node) continue;
 				const UFunction* Function = Node->GetTargetFunction();
-				if (!Function)
-				{
+				if (!Function) {
 					UE_LOG(LogTemp, Error, TEXT("Unresolved call in %s"), *BP->GetPathName());
 					return false;
 				}
@@ -132,8 +116,7 @@ bool ExportIndex(const FString& Output)
 		}
 	}
 	FValues Owners;
-	for (TObjectIterator<UClass> It; It; ++It)
-	{
+	for (TObjectIterator<UClass> It; It; ++It) {
 		UClass* Class = *It;
 		if (!Class->HasAnyClassFlags(CLASS_Native)) continue;
 		const FString RelativeHeader = Class->GetMetaData(TEXT("ModuleRelativePath"));
@@ -145,8 +128,7 @@ bool ExportIndex(const FString& Output)
 		Row->SetStringField(TEXT("cpp"), FString(Class->GetPrefixCPP()) + Class->GetName());
 		Row->SetStringField(TEXT("header"), FPaths::ConvertRelativePathToFull(Header));
 		FValues Members;
-		for (TFieldIterator<UFunction> Fn(Class, EFieldIteratorFlags::ExcludeSuper); Fn; ++Fn)
-		{
+		for (TFieldIterator<UFunction> Fn(Class, EFieldIteratorFlags::ExcludeSuper); Fn; ++Fn) {
 			Members.Add(MakeShared<FJsonValueString>(Fn->GetName()));
 		}
 		Row->SetArrayField(TEXT("members"), Members);
@@ -156,8 +138,7 @@ bool ExportIndex(const FString& Output)
 	TArray<FString> Files;
 	IFileManager::Get().FindFilesRecursive(Files, *Content, TEXT("*.uasset"), true, false);
 	auto Manifest = MakeShared<FJsonObject>();
-	for (FString File : Files)
-	{
+	for (FString File : Files) {
 		TArray<uint8> Bytes;
 		if (!FFileHelper::LoadFileToArray(Bytes, *File)) return false;
 		FPaths::MakePathRelativeTo(File, *Content);
@@ -170,22 +151,21 @@ bool ExportIndex(const FString& Output)
 	Root->SetArrayField(TEXT("owners"), Owners);
 	Root->SetArrayField(TEXT("calls"), Calls);
 	FString Text;
-	return FJsonSerializer::Serialize(Root, TJsonWriterFactory<>::Create(&Text))
-		&& FFileHelper::SaveStringToFile(Text, *Output, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	return FJsonSerializer::Serialize(Root, TJsonWriterFactory<>::Create(&Text)) &&
+	       FFileHelper::SaveStringToFile(Text, *Output, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
-}
+} // namespace
 
-int32 UProbeIndexCommandlet::Main(const FString& Params)
-{
-	if (FParse::Param(*Params, TEXT("CreateFixtures")))
-	{
+int32 UProbeIndexCommandlet::Main(const FString& Params) {
+	if (FParse::Param(*Params, TEXT("CreateFixtures"))) {
 		UClass* Target = LoadClass<AActor>(nullptr, TEXT("/Script/Probe.ProbeTarget"));
 		UClass* Other = LoadClass<AActor>(nullptr, TEXT("/Script/Probe.ProbeOther"));
 		if (!Target || !Other) return 1;
-		return CreateFixture(TEXT("A"), Target, Target, false)
-			&& CreateFixture(TEXT("B"), Target, Target, false)
-			&& CreateFixture(TEXT("C"), AActor::StaticClass(), Target, true)
-			&& CreateFixture(TEXT("D"), Other, Target, false) ? 0 : 1;
+		return CreateFixture(TEXT("A"), Target, Target, false) && CreateFixture(TEXT("B"), Target, Target, false) &&
+		               CreateFixture(TEXT("C"), AActor::StaticClass(), Target, true) &&
+		               CreateFixture(TEXT("D"), Other, Target, false)
+		           ? 0
+		           : 1;
 	}
 	FString Output;
 	return FParse::Value(*Params, TEXT("Output="), Output) && ExportIndex(Output) ? 0 : 1;

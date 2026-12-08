@@ -6,6 +6,8 @@ import sys
 import time
 from pathlib import Path
 
+from probe_locations import marked_member
+
 parser = argparse.ArgumentParser()
 parser.add_argument("clangd", type=Path)
 args = parser.parse_args()
@@ -13,8 +15,9 @@ if sys.platform != "darwin":
 	parser.error("this RSS sampler uses macOS ps")
 root = Path(__file__).resolve().parents[1]
 cache = root / ".cache"
+cursor = marked_member(root / "fixture/Source/Probe/ProbeActors.cpp", "target-call").cursor
 command = [root / "build/openrider", "refs", root / "fixture/Probe.uproject", cache / "db",
-	cache / "blueprints.json", args.clangd, root / "fixture/Source/Probe/ProbeActors.cpp", "8", "10"]
+	cache / "blueprints.json", args.clangd, cursor["file"], str(cursor["line"]), str(cursor["column"])]
 results = []
 for iteration in range(3):
 	start = time.monotonic()

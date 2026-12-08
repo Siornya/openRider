@@ -4,9 +4,8 @@
 #include "ProbeIndexCommandlet.generated.h"
 
 UCLASS()
-class UProbeIndexCommandlet : public UCommandlet
-{
+class UProbeIndexCommandlet : public UCommandlet {
 	GENERATED_BODY()
-public:
+  public:
 	virtual int32 Main(const FString& Params) override;
 };

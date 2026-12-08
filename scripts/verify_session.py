@@ -1,10 +1,12 @@
-"""Verify real editor requests share one project process and measure warm queries."""
+"""Exercise navigation and unsaved edits in a single real project session."""
 import argparse
 import json
 import os
 import subprocess
 from pathlib import Path
 from time import perf_counter
+
+from probe_locations import marked_member
 
 root = Path(__file__).resolve().parents[1]
 cache = root / ".cache"
@@ -37,34 +39,47 @@ with subprocess.Popen(command, text=True, encoding="utf-8", stdin=subprocess.PIP
 				return
 			return reply["result"]
 
-		location = dict(file="Source/Probe/ProbeActors.h", line=12, column=10)
-		warm = []
-		for i in range(4):
-			begin = perf_counter()
-			result = request("refs", **location)
-			assert len(result["cppReferences"]) == 1 and len(result["blueprintCalls"]) == 2
-			if i:
-				warm.append(round(1000 * (perf_counter() - begin), 1))
+		declaration = marked_member(cpp.with_suffix(".h"), "target-declaration")
+		call_site = marked_member(cpp, "target-call")
+		other = marked_member(cpp.with_suffix(".h"), "other-declaration")
+		result = request("refs", **other.cursor)
+		assert result["owner"] == "/Script/Probe.ProbeOther" and not result["cppReferences"]
+		assert result["symbol"]["declarationRange"] == other.location
+		assert [c["asset"] for c in result["blueprintCalls"]] == ["/Game/ProbeFixtures/BP_D.BP_D"]
 		call = result["blueprintCalls"][0]
 		key = {k: call[k] for k in ("asset", "graph", "node")}
-		assert request("declaration", **key) == result["symbol"]["declarationRange"]
-		at_member = dict(file="Source/Probe/ProbeActors.cpp", line=8, column=9)
-		assert any("ApplyEffect" in c["label"] for c in request("completion", **at_member)["items"])
-		assert request("definition", **at_member)
-		original = cpp.read_text()
-		changed = original.replace("Target.ApplyEffect();", "/* temporarily removed */")
-		assert original != changed
+		request("declaration", **dict(key, node="missing"), error="unknown blueprint node")
+
+		# Removing and restoring a header member must change navigation in this live session.
+		renamed = other.source[:other.start] + "RenamedEffect" + other.source[other.end:]
+		request("change", file=str(other.path), version=2, text=renamed)
+		request("declaration", **key, error="unresolved")
+		request("change", file=str(other.path), version=3, text=other.source)
+		assert request("declaration", **key) == other.location
+		print("PASS blueprint D follows its own class and observes unsaved header edits")
+		assert any("ApplyEffect" in c["label"] for c in request("completion", **call_site.cursor)["items"])
+		print("PASS UE member completion")
+		definition = marked_member(cpp, "target-definition")
+		assert definition.location in request("definition", **call_site.cursor)
+		original = call_site.source
+		changed = original[:call_site.start] + "GetName" + original[call_site.end:]
 		begin = perf_counter()
 		request("change", file=str(cpp), version=2, text=changed)
-		updated = request("refs", **location)
+		updated = request("refs", **declaration.cursor)
 		edit_ms = round(1000 * (perf_counter() - begin), 1)
-		assert not updated["cppReferences"] and len(updated["blueprintCalls"]) == 2
+		assert not updated["cppReferences"]
+		assert sorted(c["asset"] for c in updated["blueprintCalls"]) == ["/Game/ProbeFixtures/BP_A.BP_A", "/Game/ProbeFixtures/BP_B.BP_B"]
 		request("change", file=str(cpp), version=2, text=original, error="version must increase")
-		request("change", file=str(cpp), version=3, text=original)
-		assert request("refs", **location) == result
-		request("reloadIndex")
+		# Restore the call at a different line and UTF-16 column in the editor buffer.
+		reformatted = original[:call_site.start] + "\n\t/* 🎮 */ " + original[call_site.start:]
+		request("change", file=str(cpp), version=3, text=reformatted)
+		moved_call = marked_member(cpp, "target-call", reformatted)
+		restored = request("refs", **moved_call.cursor)
+		assert restored["symbol"]["declarationRange"] == declaration.location
+		assert restored["cppReferences"] == [moved_call.location]
+		print("PASS source layout changes preserve references and navigation")
 		assert request("status")["clangdPid"] == pid
-		print(f"PASS shared clangd pid {pid}; ready {startup:.2f} s; warm refs {warm} ms; edit + refs {edit_ms} ms")
+		print(f"PASS shared clangd pid {pid}; ready {startup:.2f} s; edit + refs {edit_ms} ms")
 		request("close")
 		assert core.wait(timeout=15) == 0
 		if os.name == "posix":
